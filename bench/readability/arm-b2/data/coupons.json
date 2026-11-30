@@ -1,0 +1,6 @@
+{
+  "SAVE10": { "t": "p", "v": 10, "min": 3000 },
+  "FIVER": { "t": "f", "v": 500, "min": 2000 },
+  "GROCERY20": { "t": "p", "v": 20, "min": 0, "cat": "grocery" },
+  "BIGSPENDER": { "t": "f", "v": 5000, "min": 40000 }
+}

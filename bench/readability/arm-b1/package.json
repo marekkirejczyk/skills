@@ -1,0 +1,11 @@
+{
+  "name": "crappy-shop",
+  "version": "0.3.1",
+  "private": true,
+  "description": "shop backend",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/unit.js test/routes.js"
+  }
+}

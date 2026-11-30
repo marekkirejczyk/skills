@@ -1,0 +1,10 @@
+ src/cart.js         |  33 ++++++++++++-----
+ src/checkout.js     |   7 ++--
+ src/coupons.js      |  10 ++++-
+ src/helpers.js      |   7 +++-
+ src/invoice.js      |  13 ++++---
+ src/reports.js      |  18 +++++----
+ src/server.js       |   2 +-
+ test/bulk.test.js   | 105 ++++++++++++++++++++++++++++++++++++++++++++++++++++
+ test/orders.test.js |   2 +-
+ 9 files changed, 168 insertions(+), 29 deletions(-)

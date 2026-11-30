@@ -1,0 +1,9 @@
+[
+  { "sku": "P100", "name": "Coffee beans 1kg", "price": 2499, "cat": "grocery", "w": 1, "stock": 100 },
+  { "sku": "P200", "name": "Espresso machine", "price": 34900, "cat": "appliances", "w": 9, "stock": 20 },
+  { "sku": "P300", "name": "Mug", "price": 899, "cat": "kitchen", "w": 0.4, "stock": 200 },
+  { "sku": "P400", "name": "Tea sampler", "price": 1599, "cat": "grocery", "w": 0.5, "stock": 50 },
+  { "sku": "P500", "name": "Grinder", "price": 12900, "cat": "appliances", "w": 6, "stock": 15 },
+  { "sku": "P600", "name": "Filter papers", "price": 399, "cat": "kitchen", "w": 0.1, "stock": 500 },
+  { "sku": "P700", "name": "Kettle", "price": 5900, "cat": "appliances", "w": 2, "stock": 30 }
+]

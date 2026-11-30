@@ -1,0 +1,356 @@
+diff --git a/README.md b/README.md
+index 26f4a60..f61a0f1 100644
+--- a/README.md
++++ b/README.md
+@@ -16,7 +16,7 @@ All money is in cents.
+ - `GET /shipping-quote?cartId=` → `{shipping}`
+ - `POST /checkout` `{cartId}` → order `{id, subtotal, discount, shipping, tax, total, points}`
+ - `POST /orders/:id/cancel`
+-- `GET /orders/:id/invoice` → `{orderId, lines:[{sku,name,qty,unitPrice,lineTotal}], subtotal, discount, shipping, tax, total}`
++- `GET /orders/:id/invoice` → `{orderId, lines:[{sku,name,qty,unitPrice,bulkDiscount,lineTotal}], subtotal, discount, shipping, tax, total}`
+ - `GET /orders.csv`
+ - `GET /customers/:id` → `{id, name, tier, points}`
+ - `GET /reports/sales` → `{orders, gross, discounts, shipping, tax, revenue, bySku}`
+@@ -25,4 +25,6 @@ All money is in cents.
+ 
+ ## Pricing
+ 
++Bulk discount: 5% off any line with qty >= 10 (rounded per line), applied before coupons and tier discount; included in `discount`.
++
+ see checkout.js. Ask Dave if unsure.
+diff --git a/src/cart.js b/src/cart.js
+index a378e01..816be54 100644
+--- a/src/cart.js
++++ b/src/cart.js
+@@ -44,11 +44,14 @@ function remove(cart, sku) {
+ function calc(cart) {
+   var lines = []
+   var subtotal = 0
++  var bulkD = 0
+   for (var i = 0; i < cart.items.length; i++) {
+     var p = db.gp(cart.items[i].sku)
+     var l = { sku: p.sku, name: p.name, qty: cart.items[i].qty, price: p.price, cat: p.cat, w: p.w }
+     l.total = l.price * l.qty
++    l.bulk = h.bulk(l.price, l.qty)
+     subtotal += l.total
++    bulkD += l.bulk
+     lines.push(l)
+   }
+ 
+@@ -56,11 +59,11 @@ function calc(cart) {
+   var d1 = 0
+   if (cart.cpn) {
+     var c = db.getCoupon(cart.cpn)
+-    if (c && subtotal >= c.min) {
+-      if (c.t == 'f') d1 = Math.min(c.v, subtotal)
++    if (c && subtotal - bulkD >= c.min) {
++      if (c.t == 'f') d1 = Math.min(c.v, subtotal - bulkD)
+       else {
+         var b = 0
+-        lines.forEach(function (l) { if (!c.cat || c.cat == l.cat) b += l.total })
++        lines.forEach(function (l) { if (!c.cat || c.cat == l.cat) b += l.total - l.bulk })
+         d1 = h.r(b * c.v / 100)
+       }
+     }
+@@ -70,18 +73,18 @@ function calc(cart) {
+   var d2 = 0
+   var cu = db.gc(cart.cust)
+   if (cu) {
+-    if (cu.lvl == 2) d2 = h.r((subtotal - d1) * 10 / 100)
+-    if (cu.lvl == 1) d2 = h.r((subtotal - d1) * 5 / 100)
++    if (cu.lvl == 2) d2 = h.r((subtotal - bulkD - d1) * 10 / 100)
++    if (cu.lvl == 1) d2 = h.r((subtotal - bulkD - d1) * 5 / 100)
+   }
+ 
+-  var net = subtotal - d1 - d2
++  var net = subtotal - bulkD - d1 - d2
+   var sh = shipping.ship(lines, cart.rg, net)
+   var tx = tax.taxFor(net, cart.rg)
+   return {
+     id: cart.id,
+     items: lines.map(function (l) { return { sku: l.sku, name: l.name, qty: l.qty, price: l.price, total: l.total } }),
+     subtotal: subtotal,
+-    discount: d1 + d2,
++    discount: bulkD + d1 + d2,
+     shipping: sh,
+     tax: tx,
+     total: net + sh + tx,
+diff --git a/src/checkout.js b/src/checkout.js
+index 98c8166..d2bce20 100644
+--- a/src/checkout.js
++++ b/src/checkout.js
+@@ -28,15 +28,16 @@ function doCheckout(cart) {
+ 
+   var sub = h.sum(items, function (it) { return it.price * it.qty })
+ 
+-  // discounts
++  // discounts. bulk first, coupon and tier work on the bulk-discounted amounts
++  var bd = h.bulkTotal(items)
+   var cd = cart.cpn ? coupons.couponAmt(cart.cpn, items) : 0
+   var md = 0
+   if (cust.lvl == 2) {
+-    md = u2.pct(sub - cd, 10)
++    md = u2.pct(sub - bd - cd, 10)
+   } else if (cust.lvl == 1) {
+-    md = u2.pct(sub - cd, 5)
++    md = u2.pct(sub - bd - cd, 5)
+   }
+-  var disc = cd + md
++  var disc = bd + cd + md
+   var amt = sub - disc
+ 
+   // shipping (same as shipping.js but we need it inline for speed)
+diff --git a/src/coupons.js b/src/coupons.js
+index 8a83db2..dadf530 100644
+--- a/src/coupons.js
++++ b/src/coupons.js
+@@ -1,4 +1,5 @@
+ var db = require('./db')
++var h = require('./helpers')
+ 
+ // validates coupon, returns error string or null
+ function check(code, sub) {
+@@ -14,14 +15,14 @@ function couponAmt(code, items) {
+   var c = db.getCoupon(code)
+   if (!c) return 0
+   var s = 0
+-  for (var i = 0; i < items.length; i++) s += items[i].price * items[i].qty
++  for (var i = 0; i < items.length; i++) s += items[i].price * items[i].qty - h.bulk(items[i].price, items[i].qty)
+   if (s < c.min) return 0
+   if (c.t == 'f') {
+     return Math.min(c.v, s)
+   }
+   var base = 0
+   for (var j = 0; j < items.length; j++) {
+-    if (!c.cat || items[j].cat == c.cat) base += items[j].price * items[j].qty
++    if (!c.cat || items[j].cat == c.cat) base += items[j].price * items[j].qty - h.bulk(items[j].price, items[j].qty)
+   }
+   return Math.round(base * c.v / 100)
+ }
+diff --git a/src/helpers.js b/src/helpers.js
+index 8a93269..858abe3 100644
+--- a/src/helpers.js
++++ b/src/helpers.js
+@@ -48,4 +48,14 @@ function sum(arr, f) {
+   return t
+ }
+ 
+-module.exports = { r: r, fmt: fmt, isNum: isNum, isPosInt: isPosInt, okRegion: okRegion, clone: clone, now: now, tierName: tierName, sum: sum }
++// bulk discount: 5% off a line with qty >= 10, rounded per line
++function bulk(price, qty) {
++  return qty >= 10 ? Math.round(price * qty * 5 / 100) : 0
++}
++
++// total bulk discount of lines that have price and qty
++function bulkTotal(items) {
++  return sum(items, function (it) { return bulk(it.price, it.qty) })
++}
++
++module.exports = { bulk: bulk, bulkTotal: bulkTotal, r: r, fmt: fmt, isNum: isNum, isPosInt: isPosInt, okRegion: okRegion, clone: clone, now: now, tierName: tierName, sum: sum }
+diff --git a/src/invoice.js b/src/invoice.js
+index 21e9f5c..36f220b 100644
+--- a/src/invoice.js
++++ b/src/invoice.js
+@@ -11,36 +11,40 @@ function build(o) {
+   res.customer = c ? c.name : '?'
+ 
+   var s = 0
++  var bulkD = 0
+   for (var i = 0; i < o.items.length; i++) {
+     var it = o.items[i]
+-    var lt = it.price * it.qty
+-    res.lines.push({ sku: it.sku, name: it.name, qty: it.qty, unitPrice: it.price, lineTotal: lt })
+-    s = s + lt
++    var gross = it.price * it.qty
++    var bd = h.bulk(it.price, it.qty)
++    res.lines.push({ sku: it.sku, name: it.name, qty: it.qty, unitPrice: it.price, bulkDiscount: bd, lineTotal: gross - bd })
++    s = s + gross
++    bulkD += bd
+   }
+   res.subtotal = s
++  var sb = s - bulkD // subtotal after bulk discounts
+ 
+   // coupon part
+   var cp = 0
+   var cpn = db.getCoupon(o.cpn)
+-  if (cpn != null && s >= cpn.min) {
++  if (cpn != null && sb >= cpn.min) {
+     if (cpn.t == 'p') {
+       var elig = 0
+       for (var k = 0; k < o.items.length; k++) {
+-        if (cpn.cat == undefined || cpn.cat == o.items[k].cat) elig += o.items[k].price * o.items[k].qty
++        if (cpn.cat == undefined || cpn.cat == o.items[k].cat) elig += o.items[k].price * o.items[k].qty - h.bulk(o.items[k].price, o.items[k].qty)
+       }
+       cp = u2.roundIt(elig * cpn.v / 100)
+     } else {
+-      cp = s < cpn.v ? s : cpn.v
++      cp = sb < cpn.v ? sb : cpn.v
+     }
+   }
+ 
+   // tier part. tier is stored on the order since customers can change tier
+   var tp = 0
+   var rate = o.tier == 2 ? 10 : (o.tier == 1 ? 5 : 0)
+-  tp = u2.roundIt((s - cp) * rate / 100)
++  tp = u2.roundIt((sb - cp) * rate / 100)
+ 
+-  res.discount = cp + tp
+-  var after = s - cp - tp
++  res.discount = bulkD + cp + tp
++  var after = sb - cp - tp
+ 
+   // shipping
+   if (after >= 10000) {
+diff --git a/src/reports.js b/src/reports.js
+index e01a849..35096cd 100644
+--- a/src/reports.js
++++ b/src/reports.js
+@@ -1,5 +1,6 @@
+ // reports for the finance team
+ var db = require('./db')
++var h = require('./helpers')
+ 
+ // sales report. only paid orders
+ // NB: recalculates from items, the stored numbers were wrong once (2020 incident)
+@@ -17,21 +18,23 @@ function sales() {
+       rep.bySku[it.sku].gross += it.price * it.qty
+     })
+ 
++    var gb = g - h.bulkTotal(o.items)
++    var bD = g - gb
+     var cpD = 0
+     var cc = o.cpn ? db.DB.cps[o.cpn.toUpperCase()] : null
+-    if (cc && g >= cc.min) {
+-      if (cc.t == 'f') cpD = Math.min(g, cc.v)
++    if (cc && gb >= cc.min) {
++      if (cc.t == 'f') cpD = Math.min(gb, cc.v)
+       else {
+         var e = 0
+-        for (var j = 0; j < o.items.length; j++) if (!cc.cat || o.items[j].cat === cc.cat) e += o.items[j].price * o.items[j].qty
++        for (var j = 0; j < o.items.length; j++) if (!cc.cat || o.items[j].cat === cc.cat) e += o.items[j].price * o.items[j].qty - h.bulk(o.items[j].price, o.items[j].qty)
+         cpD = Math.round(e * cc.v / 100)
+       }
+     }
+     var lv = 0
+-    if (o.tier == 2) lv = Math.round((g - cpD) / 10)
+-    else if (o.tier == 1) lv = Math.round((g - cpD) / 20)
++    if (o.tier == 2) lv = Math.round((gb - cpD) / 10)
++    else if (o.tier == 1) lv = Math.round((gb - cpD) / 20)
+ 
+-    var n = g - cpD - lv
++    var n = gb - cpD - lv
+     var s = 0
+     if (n < 10000) {
+       s = o.rg == 'eu' ? 999 : o.rg == 'domestic' ? 499 : 1999
+@@ -40,7 +43,7 @@ function sales() {
+     var tx = o.rg == 'domestic' ? Math.round(n * 23 / 100) : o.rg == 'eu' ? Math.round(n * 20 / 100) : 0
+ 
+     rep.gross += g
+-    rep.discounts += cpD + lv
++    rep.discounts += bD + cpD + lv
+     rep.shipping += s
+     rep.tax += tx
+     rep.revenue += n + s + tx
+diff --git a/src/server.js b/src/server.js
+index f52e567..76e1e9e 100644
+--- a/src/server.js
++++ b/src/server.js
+@@ -77,7 +77,7 @@ function handle(req, res) {
+       return body(req, function (err, d) {
+         if (err) return send(res, 400, { error: 'bad json' })
+         var t = cart.calc(ct)
+-        var e = coupons.check(d.code, t.subtotal)
++        var e = coupons.check(d.code, t.subtotal - h.bulkTotal(ct.items.map(function (it) { return { price: db.gp(it.sku).price, qty: it.qty } })))
+         if (e) return send(res, 400, { error: e })
+         ct.cpn = d.code.toUpperCase()
+         send(res, 200, cart.calc(ct))
+diff --git a/test/checkout.test.js b/test/checkout.test.js
+index faf7b2b..76935ed 100644
+--- a/test/checkout.test.js
++++ b/test/checkout.test.js
+@@ -113,3 +113,72 @@ test('heavy items 2', async function () {
+   var r = await call('GET', '/shipping-quote?cartId=' + id)
+   assert.equal(r.body.shipping, 1999)
+ })
++
++// ---- bulk discount ----
++test('bulk discount: 5% per line from qty 10, rounded per line', async function () {
++  var id = await makeCart('c3', 'domestic', [['P600', 10], ['P300', 9]])
++  var c = await call('GET', '/carts/' + id)
++  assert.equal(c.body.subtotal, 3990 + 8091)
++  assert.equal(c.body.discount, 200) // round(199.5); qty 9 line gets nothing
++})
++
++test('bulk discount + coupon + tier through cart, checkout, invoice, report, csv', async function () {
++  // c1 is gold (10%). P100 x10 = 24990 (bulk 1250), P300 x1 = 899
++  var id = await makeCart('c1', 'domestic', [['P100', 10], ['P300', 1]], 'SAVE10')
++  var c = await call('GET', '/carts/' + id)
++  // after bulk 24639, coupon round(2463.9)=2464, tier round(2217.5)=2218
++  assert.equal(c.body.subtotal, 25889)
++  assert.equal(c.body.discount, 1250 + 2464 + 2218)
++  assert.equal(c.body.shipping, 0)
++  assert.equal(c.body.tax, 4590)
++  assert.equal(c.body.total, 24547)
++
++  var q = await call('GET', '/shipping-quote?cartId=' + id)
++  assert.equal(q.body.shipping, 0)
++
++  var o = await call('POST', '/checkout', { cartId: id })
++  assert.equal(o.status, 201)
++  assert.equal(o.body.subtotal, c.body.subtotal)
++  assert.equal(o.body.discount, c.body.discount)
++  assert.equal(o.body.tax, c.body.tax)
++  assert.equal(o.body.total, c.body.total)
++
++  var inv = await call('GET', '/orders/' + o.body.id + '/invoice')
++  assert.deepEqual(inv.body.lines.map(function (l) { return [l.bulkDiscount, l.lineTotal] }), [[1250, 23740], [0, 899]])
++  assert.equal(inv.body.subtotal, 25889)
++  assert.equal(inv.body.discount, o.body.discount)
++  assert.equal(inv.body.tax, o.body.tax)
++  assert.equal(inv.body.total, o.body.total)
++
++  var rep = await call('GET', '/reports/sales')
++  assert.equal(rep.body.gross, 25889)
++  assert.equal(rep.body.discounts, o.body.discount)
++  assert.equal(rep.body.tax, o.body.tax)
++  assert.equal(rep.body.revenue, o.body.total)
++  assert.equal(rep.body.bySku.P100.gross, 24990)
++
++  var csv = await call('GET', '/orders.csv')
++  assert.ok(csv.body.indexOf(',' + (o.body.discount / 100).toFixed(2) + ',') > 0)
++})
++
++test('bulk discount: category coupon works on bulk-discounted lines', async function () {
++  // c3 basic. P100 x10 grocery: 24990 - 1250 = 23740; P300 not grocery
++  var id = await makeCart('c3', 'eu', [['P100', 10], ['P300', 1]], 'GROCERY20')
++  var c = await call('GET', '/carts/' + id)
++  assert.equal(c.body.discount, 1250 + 4748)
++  var o = await call('POST', '/checkout', { cartId: id })
++  assert.equal(o.body.discount, c.body.discount)
++  assert.equal(o.body.total, c.body.total)
++})
++
++test('bulk discount: coupon min spend uses subtotal after bulk', async function () {
++  // P200 x1 + P600 x13: gross 40087 >= 40000 but after bulk 39828
++  var id = await makeCart('c3', 'domestic', [['P200', 1], ['P600', 13]])
++  var r = await call('POST', '/carts/' + id + '/coupon', { code: 'BIGSPENDER' })
++  assert.equal(r.status, 400)
++  // P100 x17: gross 42483, after bulk 40359 -> accepted, fixed 5000
++  var id2 = await makeCart('c3', 'domestic', [['P100', 17]])
++  var r2 = await call('POST', '/carts/' + id2 + '/coupon', { code: 'BIGSPENDER' })
++  assert.equal(r2.status, 200)
++  assert.equal(r2.body.discount, 2124 + 5000)
++})
+diff --git a/test/orders.test.js b/test/orders.test.js
+index b83b47e..0e5e30b 100644
+--- a/test/orders.test.js
++++ b/test/orders.test.js
+@@ -42,7 +42,7 @@ test('invoice matches order', async function () {
+   assert.equal(r.status, 200)
+   assert.equal(r.body.orderId, o.id)
+   assert.equal(r.body.lines.length, 2)
+-  assert.deepEqual(r.body.lines[0], { sku: 'P400', name: 'Tea sampler', qty: 3, unitPrice: 1599, lineTotal: 4797 })
++  assert.deepEqual(r.body.lines[0], { sku: 'P400', name: 'Tea sampler', qty: 3, unitPrice: 1599, bulkDiscount: 0, lineTotal: 4797 })
+   assert.equal(r.body.subtotal, o.subtotal)
+   assert.equal(r.body.discount, o.discount)
+   assert.equal(r.body.shipping, o.shipping)
