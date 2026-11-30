@@ -1,4 +1,4 @@
-![skills: ten agent skills to understand, improve and ship code](docs/media/cover.svg)
+![skills: eleven agent skills to understand, improve and ship code](docs/media/cover.svg)
 
 # Skills
 
@@ -13,6 +13,7 @@ Bring code up to a written standard, without changing what it does. Each skill w
 - **[`/refactor-tests`](#refactor-tests-tests-to-a-written-standard)**: tests rewritten to the rules for their type, with every case covered.
 - **[`/self-documented-code`](#self-documented-code-names-that-explain-themselves)**: names that explain themselves, one name per concept, comments only for the why.
 - **[`/dont-repeat-yourself`](#dont-repeat-yourself-one-implementation-per-concept)**: one well-tested implementation of each concept that was written several times.
+- **[`/make-code-readable-again`](#make-code-readable-again-all-three-in-rounds)**: all three of the above, in rounds, until a round changes nothing.
 - **[`/refactor-evals`](#refactor-evals-one-requirement-per-case)**: eval cases split to one requirement each, duplicates merged, every red case diagnosed.
 
 ### 🔍 Understanding code
@@ -32,7 +33,7 @@ Take a branch from "it works" to merged, without babysitting it yourself.
 
 ## Install
 
-**Claude Code**, all ten skills as a plugin that updates itself:
+**Claude Code**, all eleven skills as a plugin that updates itself:
 
 ```bash
 claude plugin marketplace add marekkirejczyk/skills
@@ -42,7 +43,7 @@ claude plugin install marekkirejczyk-skills@marekkirejczyk
 **Codex, Cursor and other agents**, one skill at a time:
 
 ```bash
-npx skills add marekkirejczyk/skills --skill explain-with-video          # or explain-with-slides, refactor-tests, self-documented-code, dont-repeat-yourself, eval-report, refactor-evals, baby-sitting, finish-pr
+npx skills add marekkirejczyk/skills --skill explain-with-video          # or explain-with-slides, refactor-tests, self-documented-code, dont-repeat-yourself, make-code-readable-again, eval-report, refactor-evals, baby-sitting, finish-pr
 ```
 
 Then type `/explain-with-video`, `/explain-with-slides`, `/refactor-tests`, `/self-documented-code`, `/dont-repeat-yourself`, `/eval-report`, `/refactor-evals`, `/baby-sitting` or `/finish-pr` (`$explain-with-video` in Codex). Each runs only when you ask for it. [More install options →](docs/installation.md)
@@ -85,6 +86,16 @@ Finds concepts implemented more than once, even when the copies are written diff
 /dont-repeat-yourself                          # the whole repository
 /dont-repeat-yourself pr 123                   # a PR's new code, against the whole repository
 /dont-repeat-yourself src/payments             # a directory, file or concept
+```
+
+### /make-code-readable-again: all three in rounds
+
+Runs the three skills above on one scope, in order — `refactor-tests` for the safety net, `dont-repeat-yourself` for the structure, `self-documented-code` for the names — and repeats the round until one changes nothing, three rounds at most. Each skill runs by its own rules on one shared branch, so the PR tells the story skill by skill. On a big codebase a full run takes hours: run it once over the whole repository, then on each PR, so the code never slides back.
+
+```
+/make-code-readable-again                      # the whole repository
+/make-code-readable-again pr 123               # one pull request
+/make-code-readable-again src/payments         # a directory, file or concept
 ```
 
 ### /refactor-evals: one requirement per case
