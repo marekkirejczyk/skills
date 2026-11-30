@@ -13,8 +13,8 @@ Bring code up to a written standard, without changing what it does. Each skill w
 - **[`/refactor-tests`](#refactor-tests-tests-to-a-written-standard)**: tests rewritten to the rules for their type, with every case covered.
 - **[`/self-documented-code`](#self-documented-code-names-that-explain-themselves)**: names that explain themselves, one name per concept, comments only for the why.
 - **[`/dont-repeat-yourself`](#dont-repeat-yourself-one-implementation-per-concept)**: one well-tested implementation of each concept that was written several times.
-- **[`/make-code-readable-again`](#make-code-readable-again-all-three-in-rounds)**: all three of the above, in rounds, until a round changes nothing.
 - **[`/refactor-evals`](#refactor-evals-one-requirement-per-case)**: eval cases split to one requirement each, duplicates merged, every red case diagnosed.
+- **[`/make-code-readable-again`](#make-code-readable-again-all-three-in-rounds)**: refactor-tests, dont-repeat-yourself and self-documented-code, in rounds, until a round changes nothing.
 
 ### 🔍 Understanding code
 
@@ -46,7 +46,7 @@ claude plugin install marekkirejczyk-skills@marekkirejczyk
 npx skills add marekkirejczyk/skills --skill explain-with-video          # or explain-with-slides, refactor-tests, self-documented-code, dont-repeat-yourself, make-code-readable-again, eval-report, refactor-evals, baby-sitting, finish-pr
 ```
 
-Then type `/explain-with-video`, `/explain-with-slides`, `/refactor-tests`, `/self-documented-code`, `/dont-repeat-yourself`, `/eval-report`, `/refactor-evals`, `/baby-sitting` or `/finish-pr` (`$explain-with-video` in Codex). Each runs only when you ask for it. [More install options →](docs/installation.md)
+Then type `/explain-with-video`, `/explain-with-slides`, `/refactor-tests`, `/self-documented-code`, `/dont-repeat-yourself`, `/make-code-readable-again`, `/eval-report`, `/refactor-evals`, `/baby-sitting` or `/finish-pr` (`$explain-with-video` in Codex). Each runs only when you ask for it. [More install options →](docs/installation.md)
 
 ## Code quality
 
