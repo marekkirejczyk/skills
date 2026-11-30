@@ -1,0 +1,10 @@
+ src/app.js                 |  3 +--
+ src/cart.js                | 13 +++++++++++--
+ src/invoice.js             |  2 +-
+ src/pricing.js             | 26 +++++++++++++++++++++----
+ test/routes/carts.test.js  | 30 +++++++++++++++++++++++++++++
+ test/routes/orders.test.js |  4 ++--
+ test/unit/invoice.test.js  | 20 +++++++++++++++----
+ test/unit/pricing.test.js  | 48 +++++++++++++++++++++++++++++++++++++++++++++-
+ test/unit/reports.test.js  | 11 +++++++++++
+ 9 files changed, 141 insertions(+), 16 deletions(-)

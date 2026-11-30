@@ -1,0 +1,5 @@
+[
+  { "id": "c1", "name": "Alice", "lvl": 2, "pts": 0 },
+  { "id": "c2", "name": "Bob", "lvl": 1, "pts": 0 },
+  { "id": "c3", "name": "Carol", "lvl": 0, "pts": 0 }
+]

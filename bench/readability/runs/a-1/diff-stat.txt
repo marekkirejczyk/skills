@@ -1,0 +1,11 @@
+ README.md             |  4 ++-
+ src/cart.js           | 17 +++++++------
+ src/checkout.js       |  9 ++++---
+ src/coupons.js        |  5 ++--
+ src/helpers.js        | 12 ++++++++-
+ src/invoice.js        | 22 +++++++++-------
+ src/reports.js        | 17 +++++++------
+ src/server.js         |  2 +-
+ test/checkout.test.js | 69 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ test/orders.test.js   |  2 +-
+ 10 files changed, 126 insertions(+), 33 deletions(-)

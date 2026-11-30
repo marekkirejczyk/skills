@@ -1,0 +1,64 @@
+TAP version 13
+# Subtest: cart and checkout: single bulk line
+ok 1 - cart and checkout: single bulk line
+  ---
+  duration_ms: 154.697418
+  type: 'test'
+  ...
+# Subtest: cart and checkout: bulk with category coupon and gold tier
+ok 2 - cart and checkout: bulk with category coupon and gold tier
+  ---
+  duration_ms: 21.335481
+  type: 'test'
+  ...
+# Subtest: cart and checkout: bulk pushes the order below free shipping
+ok 3 - cart and checkout: bulk pushes the order below free shipping
+  ---
+  duration_ms: 14.070578
+  type: 'test'
+  ...
+# Subtest: cart and checkout: bulk with fixed coupon and silver tier
+ok 4 - cart and checkout: bulk with fixed coupon and silver tier
+  ---
+  duration_ms: 8.686132
+  type: 'test'
+  ...
+# Subtest: cart and checkout: no bulk line (regression)
+ok 5 - cart and checkout: no bulk line (regression)
+  ---
+  duration_ms: 13.536374
+  type: 'test'
+  ...
+# Subtest: shipping quote uses the bulk-discounted amount
+ok 6 - shipping quote uses the bulk-discounted amount
+  ---
+  duration_ms: 9.255449
+  type: 'test'
+  ...
+# Subtest: coupon minimum spend is checked after bulk discounts
+ok 7 - coupon minimum spend is checked after bulk discounts
+  ---
+  duration_ms: 9.617773
+  type: 'test'
+  ...
+# Subtest: invoice lines carry the bulk discount
+ok 8 - invoice lines carry the bulk discount
+  ---
+  duration_ms: 11.061747
+  type: 'test'
+  ...
+# Subtest: sales report and CSV include bulk discounts
+ok 9 - sales report and CSV include bulk discounts
+  ---
+  duration_ms: 26.530247
+  type: 'test'
+  ...
+1..9
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 378.78429

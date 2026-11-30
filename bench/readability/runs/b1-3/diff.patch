@@ -1,0 +1,529 @@
+diff --git a/README.md b/README.md
+index 438183c..c212a37 100644
+--- a/README.md
++++ b/README.md
+@@ -16,7 +16,7 @@ All money is in cents.
+ - `GET /shipping-quote?cartId=` → `{shipping}`
+ - `POST /checkout` `{cartId}` → order `{id, subtotal, discount, shipping, tax, total, points}`
+ - `POST /orders/:id/cancel`
+-- `GET /orders/:id/invoice` → `{orderId, lines:[{sku,name,qty,unitPrice,lineTotal}], subtotal, discount, shipping, tax, total}`
++- `GET /orders/:id/invoice` → `{orderId, lines:[{sku,name,qty,unitPrice,bulkDiscount,lineTotal}], subtotal, discount, shipping, tax, total}`
+ - `GET /orders.csv`
+ - `GET /customers/:id` → `{id, name, tier, points}`
+ - `GET /reports/sales` → `{orders, gross, discounts, shipping, tax, revenue, bySku}`
+@@ -26,3 +26,5 @@ All money is in cents.
+ ## Pricing
+ 
+ see orders.js. Ask Dave if unsure.
++
++Lines of 10 or more units get 5% off (rounded per line) before coupons and the tier discount; it is part of `discount`.
+diff --git a/src/app.js b/src/app.js
+index 846ff0c..4b5a09f 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -79,8 +79,7 @@ function handleRequest(req, res) {
+     }
+     if (method == 'POST' && parts[2] == 'coupon') {
+       return withJsonBody(req, res, function (input) {
+-        var pricedCart = cart.priceCart(requestedCart)
+-        var couponError = coupons.couponError(input.code, pricedCart.subtotal)
++        var couponError = coupons.couponError(input.code, cart.subtotalAfterBulk(requestedCart))
+         if (couponError) return send(res, 400, { error: couponError })
+         requestedCart.couponCode = input.code.toUpperCase()
+         send(res, 200, cart.priceCart(requestedCart))
+diff --git a/src/cart.js b/src/cart.js
+index 589eac1..ea48101 100644
+--- a/src/cart.js
++++ b/src/cart.js
+@@ -2,6 +2,7 @@ var db = require('./db')
+ var clock = require('./clock')
+ var shipping = require('./shipping')
+ var tax = require('./tax')
++var money = require('./money')
+ 
+ function createCart(customerId, region, now = clock.nowIso) {
+   var id = db.nextCartId()
+@@ -42,22 +43,26 @@ function removeItem(cart, sku) {
+ function priceCart(cart) {
+   var lines = []
+   var subtotal = 0
++  var bulkTotal = 0
+   for (var i = 0; i < cart.items.length; i++) {
+     var product = db.findProduct(cart.items[i].sku)
+     var line = { sku: product.sku, name: product.name, qty: cart.items[i].qty, price: product.price, category: product.cat, weight: product.w }
+     line.total = line.price * line.qty
++    line.bulkDiscount = money.bulkDiscount(line.price, line.qty)
+     subtotal += line.total
++    bulkTotal += line.bulkDiscount
+     lines.push(line)
+   }
+ 
++  var bulkSubtotal = subtotal - bulkTotal
+   var couponDiscount = 0
+   if (cart.couponCode) {
+     var coupon = db.findCoupon(cart.couponCode)
+-    if (coupon && subtotal >= coupon.min) {
+-      if (coupon.t == 'f') couponDiscount = Math.min(coupon.v, subtotal)
++    if (coupon && bulkSubtotal >= coupon.min) {
++      if (coupon.t == 'f') couponDiscount = Math.min(coupon.v, bulkSubtotal)
+       else {
+         var eligibleSubtotal = 0
+-        lines.forEach(function (line) { if (!coupon.cat || coupon.cat == line.category) eligibleSubtotal += line.total })
++        lines.forEach(function (line) { if (!coupon.cat || coupon.cat == line.category) eligibleSubtotal += line.total - line.bulkDiscount })
+         couponDiscount = Math.round(eligibleSubtotal * coupon.v / 100)
+       }
+     }
+@@ -66,18 +71,18 @@ function priceCart(cart) {
+   var tierDiscount = 0
+   var customer = db.findCustomer(cart.customerId)
+   if (customer) {
+-    if (customer.lvl == 2) tierDiscount = Math.round((subtotal - couponDiscount) * 10 / 100)
+-    if (customer.lvl == 1) tierDiscount = Math.round((subtotal - couponDiscount) * 5 / 100)
++    if (customer.lvl == 2) tierDiscount = Math.round((bulkSubtotal - couponDiscount) * 10 / 100)
++    if (customer.lvl == 1) tierDiscount = Math.round((bulkSubtotal - couponDiscount) * 5 / 100)
+   }
+ 
+-  var discountedSubtotal = subtotal - couponDiscount - tierDiscount
++  var discountedSubtotal = bulkSubtotal - couponDiscount - tierDiscount
+   var shippingCost = shipping.shippingCost(lines, cart.region, discountedSubtotal)
+   var taxAmount = tax.taxFor(discountedSubtotal, cart.region)
+   return {
+     id: cart.id,
+     items: lines.map(function (line) { return { sku: line.sku, name: line.name, qty: line.qty, price: line.price, total: line.total } }),
+     subtotal: subtotal,
+-    discount: couponDiscount + tierDiscount,
++    discount: bulkTotal + couponDiscount + tierDiscount,
+     shipping: shippingCost,
+     tax: taxAmount,
+     total: discountedSubtotal + shippingCost + taxAmount,
+@@ -85,4 +90,9 @@ function priceCart(cart) {
+   }
+ }
+ 
+-module.exports = { createCart: createCart, findCart: findCart, addItem: addItem, removeItem: removeItem, priceCart: priceCart }
++function subtotalAfterBulk(cart) {
++  var priced = priceCart({ id: cart.id, customerId: null, region: cart.region, items: cart.items, couponCode: null })
++  return priced.subtotal - priced.discount
++}
++
++module.exports = { createCart: createCart, findCart: findCart, addItem: addItem, removeItem: removeItem, priceCart: priceCart, subtotalAfterBulk: subtotalAfterBulk }
+diff --git a/src/coupons.js b/src/coupons.js
+index 07f9d3e..cac2273 100644
+--- a/src/coupons.js
++++ b/src/coupons.js
+@@ -1,4 +1,5 @@
+ var db = require('./db')
++var money = require('./money')
+ 
+ // Coupon records keep the keys of data/coupons.json: t is 'f' for a fixed amount
+ // off or 'p' for a percentage off, v is that amount in cents or that percentage,
+@@ -12,19 +13,23 @@ function couponError(code, subtotal) {
+   return null
+ }
+ 
++function lineAfterBulk(item) {
++  return item.price * item.qty - money.bulkDiscount(item.price, item.qty)
++}
++
+ // items need price, qty and category
+ function couponDiscount(code, items) {
+   var coupon = db.findCoupon(code)
+   if (!coupon) return 0
+   var subtotal = 0
+-  for (var i = 0; i < items.length; i++) subtotal += items[i].price * items[i].qty
++  for (var i = 0; i < items.length; i++) subtotal += lineAfterBulk(items[i])
+   if (subtotal < coupon.min) return 0
+   if (coupon.t == 'f') {
+     return Math.min(coupon.v, subtotal)
+   }
+   var eligibleSubtotal = 0
+   for (var j = 0; j < items.length; j++) {
+-    if (!coupon.cat || items[j].category == coupon.cat) eligibleSubtotal += items[j].price * items[j].qty
++    if (!coupon.cat || items[j].category == coupon.cat) eligibleSubtotal += lineAfterBulk(items[j])
+   }
+   return Math.round(eligibleSubtotal * coupon.v / 100)
+ }
+diff --git a/src/invoice.js b/src/invoice.js
+index a0a0773..79ab8c9 100644
+--- a/src/invoice.js
++++ b/src/invoice.js
+@@ -9,35 +9,39 @@ function buildInvoice(order) {
+   invoice.customer = customer ? customer.name : '?'
+ 
+   var subtotal = 0
++  var bulkTotal = 0
+   for (var i = 0; i < order.items.length; i++) {
+     var item = order.items[i]
+-    var lineTotal = item.price * item.qty
+-    invoice.lines.push({ sku: item.sku, name: item.name, qty: item.qty, unitPrice: item.price, lineTotal: lineTotal })
+-    subtotal = subtotal + lineTotal
++    var gross = item.price * item.qty
++    var bulkDiscount = money.bulkDiscount(item.price, item.qty)
++    invoice.lines.push({ sku: item.sku, name: item.name, qty: item.qty, unitPrice: item.price, bulkDiscount: bulkDiscount, lineTotal: gross - bulkDiscount })
++    subtotal = subtotal + gross
++    bulkTotal += bulkDiscount
+   }
+   invoice.subtotal = subtotal
++  var bulkSubtotal = subtotal - bulkTotal
+ 
+   var couponDiscount = 0
+   var coupon = db.findCoupon(order.couponCode)
+-  if (coupon != null && subtotal >= coupon.min) {
++  if (coupon != null && bulkSubtotal >= coupon.min) {
+     if (coupon.t == 'p') {
+       var eligibleSubtotal = 0
+       for (var k = 0; k < order.items.length; k++) {
+-        if (coupon.cat == undefined || coupon.cat == order.items[k].category) eligibleSubtotal += order.items[k].price * order.items[k].qty
++        if (coupon.cat == undefined || coupon.cat == order.items[k].category) eligibleSubtotal += order.items[k].price * order.items[k].qty - money.bulkDiscount(order.items[k].price, order.items[k].qty)
+       }
+       couponDiscount = Math.round(eligibleSubtotal * coupon.v / 100)
+     } else {
+-      couponDiscount = subtotal < coupon.v ? subtotal : coupon.v
++      couponDiscount = bulkSubtotal < coupon.v ? bulkSubtotal : coupon.v
+     }
+   }
+ 
+   // the tier is stored on the order, since customers can change tier
+   var tierDiscount = 0
+   var tierPercent = order.tierLevel == 2 ? 10 : (order.tierLevel == 1 ? 5 : 0)
+-  tierDiscount = Math.round((subtotal - couponDiscount) * tierPercent / 100)
++  tierDiscount = Math.round((bulkSubtotal - couponDiscount) * tierPercent / 100)
+ 
+-  invoice.discount = couponDiscount + tierDiscount
+-  var discountedSubtotal = subtotal - couponDiscount - tierDiscount
++  invoice.discount = bulkTotal + couponDiscount + tierDiscount
++  var discountedSubtotal = bulkSubtotal - couponDiscount - tierDiscount
+ 
+   if (discountedSubtotal >= 10000) {
+     invoice.shipping = 0
+diff --git a/src/money.js b/src/money.js
+index a43d68c..ef12270 100644
+--- a/src/money.js
++++ b/src/money.js
+@@ -10,10 +10,17 @@ function roundedPercent(amount, percent) {
+   return Math.round(amount * percent / 100)
+ }
+ 
++var BULK_MIN_QTY = 10
++
++// 5% off a line of 10 or more units, rounded per line
++function bulkDiscount(unitPrice, qty) {
++  return qty >= BULK_MIN_QTY ? Math.round(unitPrice * qty * 5 / 100) : 0
++}
++
+ function sum(list, valueOf) {
+   var total = 0
+   for (var i = 0; i < list.length; i++) total += valueOf(list[i])
+   return total
+ }
+ 
+-module.exports = { formatCents: formatCents, roundedPercent: roundedPercent, sum: sum }
++module.exports = { formatCents: formatCents, roundedPercent: roundedPercent, bulkDiscount: bulkDiscount, sum: sum }
+diff --git a/src/orders.js b/src/orders.js
+index 795ff8b..b790b57 100644
+--- a/src/orders.js
++++ b/src/orders.js
+@@ -26,15 +26,16 @@ function placeOrder(cart, now = clock.nowIso) {
+   if (stockError) return { error: stockError, status: 409 }
+ 
+   var subtotal = money.sum(items, function (item) { return item.price * item.qty })
++  var bulkDiscount = money.sum(items, function (item) { return money.bulkDiscount(item.price, item.qty) })
+ 
+   var couponDiscount = cart.couponCode ? coupons.couponDiscount(cart.couponCode, items) : 0
+   var tierDiscount = 0
+   if (customer.lvl == 2) {
+-    tierDiscount = money.roundedPercent(subtotal - couponDiscount, 10)
++    tierDiscount = money.roundedPercent(subtotal - bulkDiscount - couponDiscount, 10)
+   } else if (customer.lvl == 1) {
+-    tierDiscount = money.roundedPercent(subtotal - couponDiscount, 5)
++    tierDiscount = money.roundedPercent(subtotal - bulkDiscount - couponDiscount, 5)
+   }
+-  var discount = couponDiscount + tierDiscount
++  var discount = bulkDiscount + couponDiscount + tierDiscount
+   var discountedSubtotal = subtotal - discount
+ 
+   var shippingCost = 0
+diff --git a/src/reports.js b/src/reports.js
+index 2c097ec..43b876c 100644
+--- a/src/reports.js
++++ b/src/reports.js
+@@ -1,4 +1,5 @@
+ var db = require('./db')
++var money = require('./money')
+ 
+ // recalculates from items, the stored numbers were wrong once (2020 incident)
+ function salesReport() {
+@@ -8,28 +9,31 @@ function salesReport() {
+     var order = paidOrders[i]
+     report.orders++
+     var subtotal = 0
++    var bulkTotal = 0
+     order.items.forEach(function (item) {
+       subtotal += item.price * item.qty
++      bulkTotal += money.bulkDiscount(item.price, item.qty)
+       if (!report.bySku[item.sku]) report.bySku[item.sku] = { qty: 0, gross: 0 }
+       report.bySku[item.sku].qty += item.qty
+       report.bySku[item.sku].gross += item.price * item.qty
+     })
+ 
++    var bulkSubtotal = subtotal - bulkTotal
+     var couponDiscount = 0
+     var coupon = order.couponCode ? db.DB.coupons[order.couponCode.toUpperCase()] : null
+-    if (coupon && subtotal >= coupon.min) {
+-      if (coupon.t == 'f') couponDiscount = Math.min(subtotal, coupon.v)
++    if (coupon && bulkSubtotal >= coupon.min) {
++      if (coupon.t == 'f') couponDiscount = Math.min(bulkSubtotal, coupon.v)
+       else {
+         var eligibleSubtotal = 0
+-        for (var j = 0; j < order.items.length; j++) if (!coupon.cat || order.items[j].category === coupon.cat) eligibleSubtotal += order.items[j].price * order.items[j].qty
++        for (var j = 0; j < order.items.length; j++) if (!coupon.cat || order.items[j].category === coupon.cat) eligibleSubtotal += order.items[j].price * order.items[j].qty - money.bulkDiscount(order.items[j].price, order.items[j].qty)
+         couponDiscount = Math.round(eligibleSubtotal * coupon.v / 100)
+       }
+     }
+     var tierDiscount = 0
+-    if (order.tierLevel == 2) tierDiscount = Math.round((subtotal - couponDiscount) / 10)
+-    else if (order.tierLevel == 1) tierDiscount = Math.round((subtotal - couponDiscount) / 20)
++    if (order.tierLevel == 2) tierDiscount = Math.round((bulkSubtotal - couponDiscount) / 10)
++    else if (order.tierLevel == 1) tierDiscount = Math.round((bulkSubtotal - couponDiscount) / 20)
+ 
+-    var discountedSubtotal = subtotal - couponDiscount - tierDiscount
++    var discountedSubtotal = bulkSubtotal - couponDiscount - tierDiscount
+     var shippingCost = 0
+     if (discountedSubtotal < 10000) {
+       shippingCost = order.region == 'eu' ? 999 : order.region == 'domestic' ? 499 : 1999
+@@ -38,7 +42,7 @@ function salesReport() {
+     var tax = order.region == 'domestic' ? Math.round(discountedSubtotal * 23 / 100) : order.region == 'eu' ? Math.round(discountedSubtotal * 20 / 100) : 0
+ 
+     report.gross += subtotal
+-    report.discounts += couponDiscount + tierDiscount
++    report.discounts += bulkTotal + couponDiscount + tierDiscount
+     report.shipping += shippingCost
+     report.tax += tax
+     report.revenue += discountedSubtotal + shippingCost + tax
+diff --git a/test/routes/bulk.test.js b/test/routes/bulk.test.js
+new file mode 100644
+index 0000000..a96fc17
+--- /dev/null
++++ b/test/routes/bulk.test.js
+@@ -0,0 +1,65 @@
++const { describe, it, before, after, beforeEach } = require('node:test')
++const assert = require('node:assert/strict')
++const { startApp, resetShop, openCart } = require('../support/app')
++
++describe('bulk discount routes', () => {
++  let app
++  before(async () => { app = await startApp() })
++  after(() => app.close())
++  beforeEach(() => resetShop(app))
++
++  const get = async (path) => (await fetch(app.url + path)).json()
++
++  it('GET /carts/:id: bulk is part of discount', async () => {
++    const cartId = await openCart(app, { customerId: 'c3', region: 'domestic', items: [['P300', 10]] })
++
++    const cart = await get('/carts/' + cartId)
++
++    assert.equal(cart.subtotal, 8990)
++    assert.equal(cart.discount, 450)
++    assert.equal(cart.shipping, 499)
++    assert.equal(cart.tax, 1964)
++    assert.equal(cart.total, 11003)
++  })
++
++  it('POST /carts/:id/coupon: 400 when the minimum is only reached before bulk', async () => {
++    const cartId = await openCart(app, { customerId: 'c3', region: 'domestic', items: [['P600', 105]] })
++
++    const response = await fetch(app.url + '/carts/' + cartId + '/coupon', { method: 'POST', body: JSON.stringify({ code: 'BIGSPENDER' }) })
++
++    assert.equal(response.status, 400)
++    assert.deepEqual(await response.json(), { error: 'min spend not reached' })
++  })
++
++  it('POST /carts/:id/coupon: 200 when the minimum is reached after bulk', async () => {
++    const cartId = await openCart(app, { customerId: 'c3', region: 'domestic', items: [['P600', 106]] })
++
++    const response = await fetch(app.url + '/carts/' + cartId + '/coupon', { method: 'POST', body: JSON.stringify({ code: 'BIGSPENDER' }) })
++
++    assert.equal(response.status, 200)
++    assert.equal((await response.json()).discount, 2115 + 5000)
++  })
++
++  it('GET /shipping-quote: free shipping looks at the amount after bulk', async () => {
++    const cartId = await openCart(app, { customerId: 'c3', region: 'domestic', items: [['P600', 26]] })
++
++    assert.deepEqual(await get('/shipping-quote?cartId=' + cartId), { shipping: 499, freeFrom: 10000, missing: 145 })
++  })
++
++  it('checkout, invoice, report and csv agree', async () => {
++    const cartId = await openCart(app, { customerId: 'c3', region: 'domestic', items: [['P100', 10], ['P300', 1]], couponCode: 'SAVE10' })
++
++    const checkout = await (await fetch(app.url + '/checkout', { method: 'POST', body: JSON.stringify({ cartId }) })).json()
++
++    assert.deepEqual(checkout, { id: 'O1000', subtotal: 25889, discount: 3714, shipping: 0, tax: 5100, total: 27275, points: 272 })
++    const invoice = await get('/orders/O1000/invoice')
++    assert.deepEqual(invoice.lines.map((line) => [line.bulkDiscount, line.lineTotal]), [[1250, 23740], [0, 899]])
++    assert.equal(invoice.discount, 3714)
++    assert.equal(invoice.total, 27275)
++    const report = await get('/reports/sales')
++    assert.equal(report.discounts, 3714)
++    assert.equal(report.bySku.P100.gross, 24990)
++    const csv = await (await fetch(app.url + '/orders.csv')).text()
++    assert.match(csv, /O1000,c3,domestic,paid,258\.89,37\.14,0\.00,51\.00,272\.75/)
++  })
++})
+diff --git a/test/routes/orders.test.js b/test/routes/orders.test.js
+index f170c83..698e9d6 100644
+--- a/test/routes/orders.test.js
++++ b/test/routes/orders.test.js
+@@ -104,8 +104,8 @@ describe('orders routes', () => {
+       assert.deepEqual(await response.json(), {
+         orderId: order.id,
+         lines: [
+-          { sku: 'P400', name: 'Tea sampler', qty: 3, unitPrice: 1599, lineTotal: 4797 },
+-          { sku: 'P600', name: 'Filter papers', qty: 4, unitPrice: 399, lineTotal: 1596 },
++          { sku: 'P400', name: 'Tea sampler', qty: 3, unitPrice: 1599, bulkDiscount: 0, lineTotal: 4797 },
++          { sku: 'P600', name: 'Filter papers', qty: 4, unitPrice: 399, bulkDiscount: 0, lineTotal: 1596 },
+         ],
+         subtotal: 6393,
+         discount: 1231,
+diff --git a/test/unit/bulk.test.js b/test/unit/bulk.test.js
+new file mode 100644
+index 0000000..32cfded
+--- /dev/null
++++ b/test/unit/bulk.test.js
+@@ -0,0 +1,109 @@
++const { describe, it, beforeEach } = require('node:test')
++const assert = require('node:assert/strict')
++const { bulkDiscount } = require('../../src/money')
++const { couponDiscount } = require('../../src/coupons')
++const { buildInvoice } = require('../../src/invoice')
++const { salesReport } = require('../../src/reports')
++const { priceCart } = require('../../src/cart')
++const { freshShop, addCoupon, addOrder, orderRow, cartWith } = require('../support/shop')
++
++const COFFEE_X10 = { sku: 'P100', name: 'Coffee beans 1kg', price: 2499, qty: 10, category: 'grocery', weight: 1 }
++const MUG = { sku: 'P300', name: 'Mug', price: 899, qty: 1, category: 'kitchen', weight: 0.4 }
++
++describe('bulk discount', () => {
++  beforeEach(() => freshShop())
++
++  describe('bulkDiscount', () => {
++    it('nothing below ten units', () => {
++      assert.equal(bulkDiscount(2499, 9), 0)
++    })
++
++    it('5% from ten units', () => {
++      assert.equal(bulkDiscount(2000, 10), 1000)
++    })
++
++    it('rounded per line', () => {
++      assert.equal(bulkDiscount(2499, 10), 1250)
++      assert.equal(bulkDiscount(399, 10), 200)
++      assert.equal(bulkDiscount(1, 10), 1)
++      assert.equal(bulkDiscount(1, 9), 0)
++    })
++  })
++
++  describe('couponDiscount', () => {
++    it('a percentage coupon takes its percentage of the bulk-discounted amounts', () => {
++      assert.equal(couponDiscount('SAVE10', [COFFEE_X10, MUG]), 2464)
++    })
++
++    it('a category coupon only counts the bulk-discounted eligible lines', () => {
++      assert.equal(couponDiscount('GROCERY20', [COFFEE_X10, MUG]), 4748)
++    })
++
++    it('a fixed coupon is capped at the subtotal after bulk', () => {
++      addCoupon('HUGE', { t: 'f', v: 99999, min: 0 })
++      assert.equal(couponDiscount('HUGE', [{ price: 399, qty: 10, category: 'kitchen' }]), 3790)
++    })
++
++    it('the minimum spend is checked after bulk', () => {
++      addCoupon('M', { t: 'f', v: 100, min: 3900 })
++      assert.equal(couponDiscount('M', [{ price: 399, qty: 10, category: 'kitchen' }]), 0)
++      addCoupon('M', { t: 'f', v: 100, min: 3790 })
++      assert.equal(couponDiscount('M', [{ price: 399, qty: 10, category: 'kitchen' }]), 100)
++    })
++  })
++
++  describe('priceCart', () => {
++    it('includes bulk in discount, keeps subtotal undiscounted, and tier works on the reduced amount', () => {
++      const cart = cartWith('c2', 'domestic', [['P100', 10]], 'FIVER')
++
++      const priced = priceCart(cart)
++
++      assert.equal(priced.subtotal, 24990)
++      assert.equal(priced.discount, 1250 + 500 + 1162)
++      assert.equal(priced.shipping, 0)
++      assert.equal(priced.tax, 5078)
++      assert.equal(priced.total, 27156)
++    })
++
++    it('a coupon whose minimum is only met before bulk does not apply', () => {
++      addCoupon('M', { t: 'f', v: 100, min: 3900 })
++      const priced = priceCart(cartWith('c3', 'domestic', [['P600', 10]], 'M'))
++
++      assert.equal(priced.discount, 200)
++    })
++
++    it('free shipping uses the amount after bulk', () => {
++      const priced = priceCart(cartWith('c3', 'domestic', [['P600', 26]]))
++
++      assert.equal(priced.subtotal, 10374)
++      assert.equal(priced.shipping, 499)
++    })
++  })
++
++  describe('buildInvoice', () => {
++    it('lines carry bulkDiscount and a reduced lineTotal', () => {
++      const invoice = buildInvoice(orderRow({ items: [COFFEE_X10, MUG], couponCode: 'SAVE10' }))
++
++      assert.deepEqual(invoice.lines.map((line) => [line.bulkDiscount, line.lineTotal]), [[1250, 23740], [0, 899]])
++      assert.equal(invoice.subtotal, 25889)
++      assert.equal(invoice.discount, 1250 + 2464)
++      assert.equal(invoice.shipping, 0)
++      assert.equal(invoice.tax, 5100)
++      assert.equal(invoice.total, 27275)
++    })
++  })
++
++  describe('salesReport', () => {
++    it('counts bulk in discounts and keeps gross undiscounted', () => {
++      addOrder({ items: [COFFEE_X10, MUG], couponCode: 'SAVE10' })
++
++      const report = salesReport()
++
++      assert.equal(report.gross, 25889)
++      assert.equal(report.discounts, 3714)
++      assert.equal(report.tax, 5100)
++      assert.equal(report.revenue, 27275)
++      assert.deepEqual(report.bySku.P100, { qty: 10, gross: 24990 })
++    })
++  })
++})
+diff --git a/test/unit/invoice.test.js b/test/unit/invoice.test.js
+index 421b393..08f6741 100644
+--- a/test/unit/invoice.test.js
++++ b/test/unit/invoice.test.js
+@@ -30,8 +30,8 @@ describe('invoice', () => {
+         orderId: 'O1000',
+         customer: 'Bob',
+         lines: [
+-          { sku: 'P400', name: 'Tea sampler', qty: 3, unitPrice: 1599, lineTotal: 4797 },
+-          { sku: 'P600', name: 'Filter papers', qty: 4, unitPrice: 399, lineTotal: 1596 },
++          { sku: 'P400', name: 'Tea sampler', qty: 3, unitPrice: 1599, bulkDiscount: 0, lineTotal: 4797 },
++          { sku: 'P600', name: 'Filter papers', qty: 4, unitPrice: 399, bulkDiscount: 0, lineTotal: 1596 },
+         ],
+         subtotal: 6393,
+         discount: 1231,
+@@ -90,8 +90,8 @@ describe('invoice', () => {
+         orderId: 'O1000',
+         customer: 'Bob',
+         lines: [
+-          { sku: 'P400', name: 'Tea sampler', qty: 3, unitPrice: 1599, lineTotal: 4797 },
+-          { sku: 'P600', name: 'Filter papers', qty: 4, unitPrice: 399, lineTotal: 1596 },
++          { sku: 'P400', name: 'Tea sampler', qty: 3, unitPrice: 1599, bulkDiscount: 0, lineTotal: 4797 },
++          { sku: 'P600', name: 'Filter papers', qty: 4, unitPrice: 399, bulkDiscount: 0, lineTotal: 1596 },
+         ],
+         subtotal: 6393,
+         discount: 1231,

@@ -1,0 +1,13 @@
+ README.md                  |  6 +++-
+ src/app.js                 |  3 +-
+ src/cart.js                | 28 ++++++++++-----
+ src/coupons.js             |  5 +--
+ src/invoice.js             | 22 +++++++-----
+ src/money.js               | 12 ++++++-
+ src/orders.js              |  8 +++--
+ src/reports.js             | 18 ++++++----
+ test/routes/bulk.test.js   | 44 +++++++++++++++++++++++
+ test/routes/orders.test.js |  4 +--
+ test/unit/bulk.test.js     | 87 ++++++++++++++++++++++++++++++++++++++++++++++
+ test/unit/invoice.test.js  |  8 ++---
+ 12 files changed, 206 insertions(+), 39 deletions(-)
