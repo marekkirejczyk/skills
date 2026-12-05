@@ -1,4 +1,4 @@
-![skills: eleven agent skills to understand, improve and ship code](docs/media/cover.svg)
+![skills: twelve agent skills to understand, improve and ship code](docs/media/cover.svg)
 
 # Skills
 
@@ -31,9 +31,15 @@ Take a branch from "it works" to merged, without babysitting it yourself.
 - **[`/finish-pr`](#finish-pr-from-it-works-to-a-pull-request-ready-to-merge)**: the branch reviewed, fixed and opened as a described pull request, with its previews and code owners.
 - **[`/baby-sitting`](#baby-sitting-a-pull-request-looked-after-until-it-merges)**: the pull request kept rebased, green and answered until it merges.
 
+### 🧪 Testing
+
+Drive what a script can't reach on its own.
+
+- **[`/wallet-test`](#wallet-test-a-dapp-tried-with-a-throwaway-wallet)**: a throwaway test wallet unlocked from 1Password, and a dapp taken through its connect, sign and approve prompts on a testnet.
+
 ## Install
 
-**Claude Code**, all eleven skills as a plugin that updates itself:
+**Claude Code**, all twelve skills as a plugin that updates itself:
 
 ```bash
 claude plugin marketplace add marekkirejczyk/skills
@@ -43,10 +49,10 @@ claude plugin install marekkirejczyk-skills@marekkirejczyk
 **Codex, Cursor and other agents**, one skill at a time:
 
 ```bash
-npx skills add marekkirejczyk/skills --skill explain-with-video          # or explain-with-slides, refactor-tests, self-documented-code, dont-repeat-yourself, make-code-readable-again, eval-report, refactor-evals, baby-sitting, finish-pr
+npx skills add marekkirejczyk/skills --skill explain-with-video          # or explain-with-slides, refactor-tests, self-documented-code, dont-repeat-yourself, make-code-readable-again, eval-report, refactor-evals, baby-sitting, finish-pr, wallet-test
 ```
 
-Then type `/explain-with-video`, `/explain-with-slides`, `/refactor-tests`, `/self-documented-code`, `/dont-repeat-yourself`, `/make-code-readable-again`, `/eval-report`, `/refactor-evals`, `/baby-sitting` or `/finish-pr` (`$explain-with-video` in Codex). Each runs only when you ask for it. [More install options →](docs/installation.md)
+Then type `/explain-with-video`, `/explain-with-slides`, `/refactor-tests`, `/self-documented-code`, `/dont-repeat-yourself`, `/make-code-readable-again`, `/eval-report`, `/refactor-evals`, `/baby-sitting`, `/finish-pr` or `/wallet-test` (`$explain-with-video` in Codex). Each runs only when you ask for it. [More install options →](docs/installation.md)
 
 ## Code quality
 
@@ -205,6 +211,19 @@ Watches the current branch's pull request and deals with what happens to it. A r
 ```
 
 One script polls GitHub every 20 seconds and wakes the agent only when something happens, so waiting costs no tokens. The review bot is CodeRabbit unless you name another (`REVIEW_BOT`), or none. It needs `gh`, `jq` and `perl`.
+
+## Testing
+
+### /wallet-test: a dapp tried with a throwaway wallet
+
+Unlocks a MetaMask or Rabby test wallet whose password lives in 1Password, without the password passing through the agent, then opens your dapp, connects the wallet and answers each prompt it raises: connect, switch network, sign, send. It reports every prompt and how it answered. It refuses any 1Password item whose title doesn't start with `TEST`, stops before approving anything on a mainnet, and never shows a seed phrase or private key.
+
+```
+/wallet-test "TEST MetaMask" https://app.example.org     # unlock, then connect and walk the dapp
+/wallet-test "TEST Rabby"                                # unlock only
+```
+
+It needs a browser MCP server that drives your own browser profile and fills from 1Password (its `browser_*` and `onepassword_*` tools), and a wallet you created fresh and funded only from testnet faucets. The skill's last section says how to set one up.
 
 ## License
 
